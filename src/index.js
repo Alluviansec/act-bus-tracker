@@ -726,6 +726,59 @@ export default {
         return new Response(customHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
       }
 
+      if (path === '/9') {
+        // Route 9 with commute overlay
+        const customHtml = HTML_CONTENT
+          .replace("var defaultRoutes = null;", "var defaultRoutes = '9';")
+          .replace("var commuteMode = null;", "var commuteMode = { route: '9', morningStops: ['945', '946'], afternoonStops: ['5501', '5502'], morningName: 'Dickson Interchange', afternoonName: 'Westfield Belconnen' };")
+          .replace("<title>ACT Bus Tracker</title>", "<title>Route 9 Tracker</title>")
+          .replace(">ACT Bus Tracker<", ">Route 9<");
+        return new Response(customHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+
+      if (path === '/api/commute') {
+        // Get next arrivals at specific stops for a route
+        const route = url.searchParams.get('route') || '9';
+        const stopsParam = url.searchParams.get('stops') || '945,946';
+        const stopIds = stopsParam.split(',');
+
+        const stops = await getStops(env, ctx);
+        const trips = await handleTripUpdates(env, stops);
+
+        // Find arrivals at the specified stops for the specified route
+        const arrivals = [];
+        const now = Math.floor(Date.now() / 1000);
+
+        Object.values(trips).forEach(trip => {
+          if (trip.route_id !== route) return;
+          trip.stop_updates.forEach(su => {
+            if (stopIds.includes(su.stop_id)) {
+              const arrivalTime = su.arrival_time || su.departure_time;
+              if (arrivalTime && arrivalTime > now) {
+                arrivals.push({
+                  stop_id: su.stop_id,
+                  stop_name: su.stop_name,
+                  arrival_time: arrivalTime,
+                  arrival_formatted: formatTime(arrivalTime),
+                  minutes_away: Math.round((arrivalTime - now) / 60)
+                });
+              }
+            }
+          });
+        });
+
+        // Sort by arrival time and take the next few
+        arrivals.sort((a, b) => a.arrival_time - b.arrival_time);
+        const nextArrivals = arrivals.slice(0, 5);
+
+        return Response.json({
+          route,
+          stops: stopIds,
+          timestamp: new Date().toISOString(),
+          arrivals: nextArrivals
+        }, { headers: corsHeaders });
+      }
+
       return new Response('Not Found', { status: 404 });
     } catch (error) {
       console.error('Error:', error);
@@ -786,6 +839,46 @@ const HTML_CONTENT = `<!DOCTYPE html>
         .delay-late { color: #e74c3c; }
         .delay-early { color: #3498db; }
 
+        .commute-overlay {
+            position: absolute;
+            top: 70px;
+            right: 10px;
+            background: rgba(26, 26, 46, 0.95);
+            color: white;
+            padding: 12px 16px;
+            border-radius: 8px;
+            z-index: 1000;
+            max-width: 280px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+        }
+        .commute-overlay h3 {
+            font-size: 0.85rem;
+            color: #aaa;
+            margin-bottom: 6px;
+            font-weight: 500;
+        }
+        .commute-overlay .next-bus {
+            font-size: 1.4rem;
+            font-weight: 600;
+            color: #2ecc71;
+        }
+        .commute-overlay .next-bus.no-bus {
+            color: #e74c3c;
+            font-size: 1rem;
+        }
+        .commute-overlay .stop-name {
+            font-size: 0.8rem;
+            color: #aaa;
+            margin-top: 4px;
+        }
+        .commute-overlay .upcoming {
+            font-size: 0.75rem;
+            color: #888;
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid #333;
+        }
+
         @media (max-width: 700px) {
             body { display: flex; flex-direction: column; }
             #map { order: 1; height: calc(100vh - 120px); }
@@ -803,6 +896,14 @@ const HTML_CONTENT = `<!DOCTYPE html>
             .status { width: 100%; text-align: center; padding-top: 4px; border-top: 1px solid #2d2d44; margin-top: 4px; }
             .leaflet-popup-content { min-width: 260px; font-size: 14px; }
             .stop-item { font-size: 0.9rem; padding: 5px 0; }
+            .commute-overlay {
+                top: auto;
+                bottom: 130px;
+                right: 10px;
+                left: 10px;
+                max-width: none;
+                text-align: center;
+            }
         }
         @media (max-width: 400px) {
             .controls { padding: 8px; }
@@ -833,6 +934,12 @@ const HTML_CONTENT = `<!DOCTYPE html>
         </div>
     </div>
     <div id="map"></div>
+    <div id="commute-overlay" class="commute-overlay" style="display:none;">
+        <h3 id="commute-title">Next bus to...</h3>
+        <div class="next-bus" id="commute-next">--</div>
+        <div class="stop-name" id="commute-stop"></div>
+        <div class="upcoming" id="commute-upcoming"></div>
+    </div>
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
@@ -844,6 +951,7 @@ const HTML_CONTENT = `<!DOCTYPE html>
         let markers = {};
         let refreshInterval = null;
         var defaultRoutes = null;
+        var commuteMode = null;
 
         function createBusIcon(route) {
             const colors = { 'R': '#e74c3c', 'B': '#3498db', 'default': '#4a6fa5' };
@@ -951,9 +1059,54 @@ const HTML_CONTENT = `<!DOCTYPE html>
         document.getElementById('route-filter').addEventListener('change', updateBuses);
         document.getElementById('refresh-interval').addEventListener('change', setupRefresh);
 
+        async function updateCommute() {
+            if (!commuteMode) return;
+
+            var hour = new Date().getHours();
+            var isMorning = hour < 12;
+            var stops = isMorning ? commuteMode.morningStops : commuteMode.afternoonStops;
+            var destName = isMorning ? commuteMode.afternoonName : commuteMode.morningName;
+
+            document.getElementById('commute-overlay').style.display = 'block';
+            document.getElementById('commute-title').textContent = 'Next bus to ' + destName;
+
+            try {
+                var response = await fetch('/api/commute?route=' + commuteMode.route + '&stops=' + stops.join(','));
+                var data = await response.json();
+
+                if (data.arrivals && data.arrivals.length > 0) {
+                    var next = data.arrivals[0];
+                    var minText = next.minutes_away <= 1 ? 'Arriving now!' : next.minutes_away + ' min';
+                    document.getElementById('commute-next').textContent = minText;
+                    document.getElementById('commute-next').className = 'next-bus';
+                    document.getElementById('commute-stop').textContent = 'at ' + next.stop_name;
+
+                    if (data.arrivals.length > 1) {
+                        var upcoming = data.arrivals.slice(1, 4).map(function(a) {
+                            return a.minutes_away + ' min';
+                        }).join(', ');
+                        document.getElementById('commute-upcoming').textContent = 'Then: ' + upcoming;
+                    } else {
+                        document.getElementById('commute-upcoming').textContent = '';
+                    }
+                } else {
+                    document.getElementById('commute-next').textContent = 'No buses scheduled';
+                    document.getElementById('commute-next').className = 'next-bus no-bus';
+                    document.getElementById('commute-stop').textContent = '';
+                    document.getElementById('commute-upcoming').textContent = '';
+                }
+            } catch (error) {
+                console.error('Commute error:', error);
+                document.getElementById('commute-next').textContent = 'Error loading';
+                document.getElementById('commute-next').className = 'next-bus no-bus';
+            }
+        }
+
         loadRoutes();
         updateBuses();
         setupRefresh();
+        updateCommute();
+        if (commuteMode) setInterval(updateCommute, 30000);
     </script>
 </body>
 </html>`;
