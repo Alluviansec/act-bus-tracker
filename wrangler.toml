@@ -1,0 +1,25 @@
+name = "act-bus-tracker"
+main = "src/index.js"
+compatibility_date = "2024-01-01"
+
+# Custom domain
+routes = [
+  { pattern = "bus.alluvian.org", custom_domain = true }
+]
+
+# KV namespace for caching stops data
+# Run: wrangler kv:namespace create "STOPS_CACHE"
+# Then uncomment and add the ID:
+# [[kv_namespaces]]
+# binding = "STOPS_CACHE"
+# id = "your-kv-namespace-id"
+
+[vars]
+# These are public, the auth key should go in secrets
+ACT_VEHICLE_POSITIONS_URL = "https://transport.api.act.gov.au/gtfs/data/gtfs/v2/vehicle-positions.pb"
+ACT_TRIP_UPDATES_URL = "https://transport.api.act.gov.au/gtfs/data/gtfs/v2/trip-updates.pb"
+ACT_STATIC_GTFS_URL = "https://transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip"
+
+# Add your API key as a secret (not in this file):
+# wrangler secret put ACT_AUTH_KEY
+# Then paste: NmNlZDdhZTZkOTFlNGYzZGE3ZGNkYzIxZDA1ODdjY2Q6MzEwNjViOUY1MzRiNDYwMmIyMkViRTMzMzlCODkzQzI=

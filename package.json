@@ -1,0 +1,15 @@
+{
+  "name": "act-bus-tracker-worker",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.0.0"
+  },
+  "dependencies": {
+    "protobufjs": "^7.2.0"
+  }
+}
