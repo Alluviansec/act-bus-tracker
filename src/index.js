@@ -967,6 +967,8 @@ const HTML_CONTENT = `<!DOCTYPE html>
 
         function formatDelay(seconds) {
             if (!seconds || seconds === 0) return 'On time';
+            // Sanity check: ignore unreasonable delays (more than 2 hours)
+            if (seconds > 7200 || seconds < -7200) return 'On time';
             const mins = Math.round(seconds / 60);
             if (mins > 0) return '<span class="delay-late">'+mins+' min late</span>';
             return '<span class="delay-early">'+Math.abs(mins)+' min early</span>';
