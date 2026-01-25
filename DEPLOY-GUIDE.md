@@ -38,10 +38,10 @@ If you see something like `v18.x.x` or `v20.x.x`, you're good. If not, install N
 
 ## Step 2: Install Project Dependencies
 
-Open a terminal and navigate to the worker directory:
+Open a terminal and navigate to the project directory:
 
 ```bash
-cd /home/kali/act-bus-tracker-worker
+cd ~/act-bus-tracker
 ```
 
 Install the dependencies:
@@ -186,7 +186,7 @@ If you want `bus.yourdomain.com` instead of the `.workers.dev` URL:
 If you make changes to the code:
 
 ```bash
-cd /home/kali/act-bus-tracker-worker
+cd ~/act-bus-tracker
 npm run deploy
 ```
 
@@ -262,7 +262,7 @@ For personal use, you'll never hit these limits.
 
 ```bash
 # One-time setup
-cd /home/kali/act-bus-tracker-worker
+cd ~/act-bus-tracker
 npm install
 npx wrangler login
 npx wrangler secret put ACT_AUTH_KEY

@@ -811,9 +811,14 @@ const HTML_CONTENT = `<!DOCTYPE html>
         }
         select {
             background: #2d2d44; color: white; cursor: pointer;
-            -webkit-appearance: none; appearance: none;
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23aaa' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
-            background-repeat: no-repeat; background-position: right 10px center; padding-right: 30px;
+        }
+        /* Custom arrow only on non-touch devices - iOS needs native appearance */
+        @media (hover: hover) and (pointer: fine) {
+            select {
+                -webkit-appearance: none; appearance: none;
+                background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23aaa' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+                background-repeat: no-repeat; background-position: right 10px center; padding-right: 30px;
+            }
         }
         button {
             background: #4a6fa5; color: white; cursor: pointer;
@@ -996,12 +1001,34 @@ const HTML_CONTENT = `<!DOCTYPE html>
             return html;
         }
 
-        async function updateBuses() {
+        async function updateBuses(retryCount = 0) {
             var routeFilter = document.getElementById('route-filter').value || defaultRoutes;
             var url = routeFilter ? '/api/combined?route='+encodeURIComponent(routeFilter) : '/api/combined';
+            var statusEl = document.getElementById('last-update');
+
+            // Show loading state
+            if (retryCount === 0) {
+                statusEl.textContent = 'Loading...';
+            } else {
+                statusEl.textContent = 'Retry ' + retryCount + '...';
+            }
+
             try {
                 var response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error('API returned ' + response.status);
+                }
                 var data = await response.json();
+
+                if (!data.vehicles || data.vehicles.length === 0) {
+                    // Empty response - might be a cold start, retry
+                    if (retryCount < 3) {
+                        console.log('Empty response, retrying in 2s...');
+                        setTimeout(function() { updateBuses(retryCount + 1); }, 2000);
+                        return;
+                    }
+                }
+
                 var seenVehicles = {};
 
                 data.vehicles.forEach(function(v) {
@@ -1023,15 +1050,32 @@ const HTML_CONTENT = `<!DOCTYPE html>
                 });
 
                 document.getElementById('bus-count').textContent = data.count;
-                document.getElementById('last-update').textContent = new Date().toLocaleTimeString();
-            } catch (error) { console.error('Error:', error); }
+                statusEl.textContent = new Date().toLocaleTimeString();
+            } catch (error) {
+                console.error('Error:', error);
+                // Retry on failure
+                if (retryCount < 3) {
+                    console.log('Fetch failed, retrying in 2s...');
+                    setTimeout(function() { updateBuses(retryCount + 1); }, 2000);
+                } else {
+                    statusEl.textContent = 'Error - tap Refresh';
+                }
+            }
         }
 
-        async function loadRoutes() {
+        async function loadRoutes(retryCount = 0) {
             try {
                 var response = await fetch('/api/routes');
+                if (!response.ok) {
+                    throw new Error('API returned ' + response.status);
+                }
                 var data = await response.json();
                 var select = document.getElementById('route-filter');
+
+                // Clear existing options except first "All Routes"
+                while (select.options.length > 1) {
+                    select.remove(1);
+                }
 
                 // If we have default routes, add a custom option for them
                 if (defaultRoutes) {
@@ -1048,7 +1092,12 @@ const HTML_CONTENT = `<!DOCTYPE html>
                     option.textContent = 'Route '+route;
                     select.appendChild(option);
                 });
-            } catch (error) { console.error('Error:', error); }
+            } catch (error) {
+                console.error('Error loading routes:', error);
+                if (retryCount < 2) {
+                    setTimeout(function() { loadRoutes(retryCount + 1); }, 2000);
+                }
+            }
         }
 
         function setupRefresh() {
@@ -1104,11 +1153,14 @@ const HTML_CONTENT = `<!DOCTYPE html>
             }
         }
 
-        loadRoutes();
-        updateBuses();
-        setupRefresh();
-        updateCommute();
-        if (commuteMode) setInterval(updateCommute, 30000);
+        // Wait for map to be ready before loading data
+        map.whenReady(function() {
+            loadRoutes();
+            updateBuses();
+            setupRefresh();
+            updateCommute();
+            if (commuteMode) setInterval(updateCommute, 30000);
+        });
     </script>
 </body>
 </html>`;
